@@ -28,6 +28,8 @@ class AFHiveMind
 	// Reused for the player list, so a bot spawn does not allocate a new array.
 	protected ref array<Man> m_ScratchPlayers = new array<Man>;
 	protected bool m_ConfigLoaded;
+	// config.json could not be read the last time it was tried: nothing is written to it.
+	protected bool m_ConfigBroken;
 
 	static AFHiveMind Get()
 	{
@@ -59,7 +61,11 @@ class AFHiveMind
 
 	// ------------------------------------------------------------------ files
 
-	void LoadConfig()
+	// Reads config.json. True when the file was read (or created with the defaults). When the
+	// file cannot be read (a typo, a missing comma), the settings already in use are kept and
+	// nothing is written to the file until it reads again, so one mistake never wipes the
+	// admin list, the webhook or the tuning. At the very first start the defaults are used.
+	bool LoadConfig()
 	{
 		AFHM_Config cfg = new AFHM_Config();
 		string err;
@@ -67,8 +73,21 @@ class AFHiveMind
 		{
 			if (!JsonFileLoader<AFHM_Config>.LoadFile(AFHM_Const.CONFIG_PATH, cfg, err))
 			{
-				AFHM_Util.Log("config.json could not be read (" + err + "); using the defaults");
+				m_ConfigBroken = true;
+				if (m_Config)
+				{
+					AFHM_Util.Log("config.json could not be read (" + err + "); keeping the settings in use until it is fixed. The file is not changed.");
+					return false;
+				}
+				AFHM_Util.Log("config.json could not be read (" + err + "); using the defaults until it is fixed. The file is not changed.");
 				cfg = new AFHM_Config();
+				err = "";
+			}
+			else
+			{
+				if (m_ConfigBroken)
+					AFHM_Util.Log("config.json reads again; its settings are in use");
+				m_ConfigBroken = false;
 			}
 		}
 		else
@@ -105,45 +124,171 @@ class AFHiveMind
 		// Write it back once at start-up: a config.json from an older version gains the new
 		// settings, with their defaults, while every value the admin set is kept. The re-reads at
 		// each evolve step do not rewrite the file again.
-		if (!m_ConfigLoaded && FileExist(AFHM_Const.CONFIG_PATH) && !err)
+		if (!m_ConfigLoaded && !m_ConfigBroken && FileExist(AFHM_Const.CONFIG_PATH) && !err)
 			JsonFileLoader<AFHM_Config>.SaveFile(AFHM_Const.CONFIG_PATH, cfg, err);
 		m_ConfigLoaded = true;
+		return !m_ConfigBroken;
 	}
 
+	// Stores what the F10 buttons change (Frozen and PinnedDifficulty) in config.json. Only
+	// those two values are written: the file is read first and everything else in it is kept as
+	// it is on disk, so edits an admin saved but has not reloaded yet are never overwritten.
+	// Nothing is written while the file cannot be read.
 	void SaveConfig()
 	{
+		string err;
+		AFHM_Config onDisk = new AFHM_Config();
+		if (FileExist(AFHM_Const.CONFIG_PATH) && !JsonFileLoader<AFHM_Config>.LoadFile(AFHM_Const.CONFIG_PATH, onDisk, err))
+		{
+			m_ConfigBroken = true;
+			AFHM_Util.Log("config.json could not be read (" + err + "), so the admin change (frozen " + m_Config.Frozen.ToString() + ", pinned " + AFHM_Util.F(m_Config.PinnedDifficulty) + ") is in use but not saved; fix the file and click again");
+			return;
+		}
+		onDisk.Frozen = m_Config.Frozen;
+		onDisk.PinnedDifficulty = m_Config.PinnedDifficulty;
+		if (!JsonFileLoader<AFHM_Config>.SaveFile(AFHM_Const.CONFIG_PATH, onDisk, err))
+			AFHM_Util.Log("config.json could not be written: " + err);
+	}
+
+	// Writes every setting in use to config.json (the test missions use it). Not used by the
+	// F10 buttons, which only store their own two values (SaveConfig).
+	void WriteWholeConfig()
+	{
+		if (m_ConfigBroken)
+		{
+			AFHM_Util.Log("config.json has an error, so it was not overwritten");
+			return;
+		}
 		string err;
 		if (!JsonFileLoader<AFHM_Config>.SaveFile(AFHM_Const.CONFIG_PATH, m_Config, err))
 			AFHM_Util.Log("config.json could not be written: " + err);
 	}
 
-	protected void LoadBrain()
+	// Reads brain.json. When it is missing or cannot be read, the HiveMind does not start from
+	// nothing if it can help it: it tries the copy a save left half-way (brain.json.tmp), then
+	// the newest daily backup. An unreadable brain.json is kept as brain_<time>.json.broken.
+	void LoadBrain()
 	{
-		AFHM_Brain brain = new AFHM_Brain();
-		string err;
-		if (FileExist(AFHM_Const.BRAIN_PATH))
+		AFHM_Brain brain;
+		string from;
+		bool hadFile = FileExist(AFHM_Const.BRAIN_PATH);
+		if (hadFile)
 		{
-			if (!JsonFileLoader<AFHM_Brain>.LoadFile(AFHM_Const.BRAIN_PATH, brain, err))
+			brain = ReadBrain(AFHM_Const.BRAIN_PATH);
+			if (brain)
 			{
-				// Keep the unreadable file for inspection rather than overwrite it.
-				CopyFile(AFHM_Const.BRAIN_PATH, AFHM_Const.BRAIN_PATH + ".broken");
-				AFHM_Util.Log("brain.json could not be read (" + err + "); kept as brain.json.broken, starting with an empty brain");
-				brain = new AFHM_Brain();
+				from = "brain.json";
+			}
+			else
+			{
+				string stamp = AFHM_Util.Now();
+				stamp.Replace(":", "-");
+				stamp.Replace(" ", "_");
+				string broken = AFHM_Const.DIR + "/brain_" + stamp + ".json.broken";
+				CopyFile(AFHM_Const.BRAIN_PATH, broken);
+				AFHM_Util.Log("brain.json could not be read; kept as " + broken);
 			}
 		}
+		if (!brain && FileExist(AFHM_Const.BRAIN_TMP_PATH))
+		{
+			brain = ReadBrain(AFHM_Const.BRAIN_TMP_PATH);
+			if (brain)
+				from = "brain.json.tmp (a save that did not finish)";
+		}
 		if (!brain)
+		{
+			string newest = NewestBackup();
+			if (newest != "")
+			{
+				brain = ReadBrain(AFHM_Const.BACKUP_DIR + "/" + newest);
+				if (brain)
+					from = "the backup " + newest;
+			}
+		}
+		bool restored = brain && from != "brain.json";
+		if (!brain)
+		{
 			brain = new AFHM_Brain();
+			if (hadFile)
+				AFHM_Util.Log("no readable brain or backup was found; starting with an empty brain");
+		}
 		brain.Validate();
 		m_Brain = brain;
+		if (restored)
+		{
+			AFHM_Util.Log("brain restored from " + from);
+			// Put it back in place now, so the next start reads it directly.
+			WriteBrain();
+		}
+	}
+
+	// One brain file read, or null when it is not there or cannot be read.
+	protected AFHM_Brain ReadBrain(string path)
+	{
+		if (!FileExist(path))
+			return null;
+		AFHM_Brain brain = new AFHM_Brain();
+		string err;
+		if (!JsonFileLoader<AFHM_Brain>.LoadFile(path, brain, err))
+		{
+			AFHM_Util.Log("could not read " + path + " (" + err + ")");
+			return null;
+		}
+		return brain;
+	}
+
+	// The newest daily backup's file name (brain_YYYY-MM-DD.json), or "" when there is none.
+	protected string NewestBackup()
+	{
+		string newest = "";
+		string name;
+		FileAttr attr;
+		FindFileHandle find = FindFile(AFHM_Const.BACKUP_DIR + "/brain_*.json", name, attr, FindFileFlags.ALL);
+		if (!find)
+			return newest;
+		// The names hold the date (brain_YYYY-MM-DD.json), so sorted the newest is last.
+		array<string> names = new array<string>;
+		names.Insert(name);
+		while (FindNextFile(find, name, attr))
+			names.Insert(name);
+		CloseFindFile(find);
+		names.Sort();
+		newest = names[names.Count() - 1];
+		return newest;
+	}
+
+	// Writes brain.json safely: first to brain.json.tmp, which is read back to prove it is whole,
+	// and only then copied over brain.json. A crash or a full disk during the write leaves the
+	// old brain.json untouched. True when brain.json now holds the current brain.
+	protected bool WriteBrain()
+	{
+		string err;
+		if (!JsonFileLoader<AFHM_Brain>.SaveFile(AFHM_Const.BRAIN_TMP_PATH, m_Brain, err))
+		{
+			AFHM_Util.Log("brain.json.tmp could not be written (" + err + "); brain.json was left as it was");
+			return false;
+		}
+		if (!ReadBrain(AFHM_Const.BRAIN_TMP_PATH))
+		{
+			AFHM_Util.Log("brain.json.tmp did not read back whole; brain.json was left as it was");
+			return false;
+		}
+		if (FileExist(AFHM_Const.BRAIN_PATH))
+			DeleteFile(AFHM_Const.BRAIN_PATH);
+		if (!CopyFile(AFHM_Const.BRAIN_TMP_PATH, AFHM_Const.BRAIN_PATH))
+		{
+			// brain.json.tmp is whole and is read at the next start (see LoadBrain).
+			AFHM_Util.Log("brain.json could not be replaced; the brain is safe in brain.json.tmp");
+			return false;
+		}
+		DeleteFile(AFHM_Const.BRAIN_TMP_PATH);
+		return true;
 	}
 
 	void Save()
 	{
 		m_Brain.LastUpdated = AFHM_Util.Now();
-		string err;
-		if (!JsonFileLoader<AFHM_Brain>.SaveFile(AFHM_Const.BRAIN_PATH, m_Brain, err))
-			AFHM_Util.Log("brain.json could not be written: " + err);
-		else
+		if (WriteBrain())
 			Backup();
 
 		FileHandle f = OpenFile(AFHM_Const.REPORT_PATH, FileMode.WRITE);
@@ -1180,8 +1325,10 @@ class AFHiveMind
 		}
 		else if (cmd == "reload")
 		{
-			LoadConfig();
-			done = "reloaded config.json";
+			if (LoadConfig())
+				done = "reloaded config.json";
+			else
+				done = "tried to reload config.json, but it has an error (see hivemind.log); the settings in use are kept";
 		}
 		else if (cmd.IndexOf("zreset:") == 0)
 		{
@@ -1212,6 +1359,12 @@ class AFHiveMind
 	{
 		GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).Remove(AnnounceNow);
 		GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).CallLater(AnnounceNow, AFHM_Const.ADMIN_ANNOUNCE_DELAY_MS, false);
+	}
+
+	// Posts the F10 clicks collected for Discord (see AFHM_Discord.AdminAction).
+	void FlushDiscordAdmin()
+	{
+		AFHM_Discord.FlushAdminActions();
 	}
 
 	void AnnounceNow()
@@ -1282,6 +1435,14 @@ class AFHiveMind
 				int cut = PANEL_COLUMNS;
 				while (cut > 20 && rest.Get(cut) != " ")
 					cut--;
+				// No space to break at: cut between letters, never inside one.
+				if (rest.Get(cut) != " ")
+				{
+					cut = AFHM_Util.Cut(rest, PANEL_COLUMNS).Length();
+					lines.Insert(rest.Substring(0, cut));
+					rest = "      " + rest.Substring(cut, rest.Length() - cut);
+					continue;
+				}
 				lines.Insert(rest.Substring(0, cut));
 				rest = "      " + rest.Substring(cut + 1, rest.Length() - cut - 1);
 			}
@@ -1422,9 +1583,7 @@ class AFHiveMind
 
 	protected static string Shorten(string text, int most)
 	{
-		if (text.Length() <= most)
-			return text;
-		return text.Substring(0, most - 3) + "...";
+		return AFHM_Util.Shorten(text, most);
 	}
 
 	// "4750 / 10250" -> the nearest town's name.

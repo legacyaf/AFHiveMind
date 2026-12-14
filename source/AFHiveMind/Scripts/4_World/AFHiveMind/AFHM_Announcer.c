@@ -345,10 +345,8 @@ class AFHM_Announcer
 	protected static void Send(AFHiveMind hm, string title, string text, bool tougher, bool area = false, vector pos = "0 0 0")
 	{
 		// DayZ drops RPCs with long strings, and long notifications cover the screen.
-		if (text.Length() > 250)
-			text = text.Substring(0, 247) + "...";
-		if (title.Length() > 80)
-			title = title.Substring(0, 77) + "...";
+		text = AFHM_Util.Shorten(text, 250);
+		title = AFHM_Util.Shorten(title, 80);
 
 		AFHM_Config cfg = hm.m_Config;
 		string icon = cfg.NotifyIconEasier;

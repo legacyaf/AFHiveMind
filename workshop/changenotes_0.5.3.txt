@@ -1,0 +1,8 @@
+[h2]0.5.3[/h2]
+[list]
+[*][b]A typo in config.json can no longer wipe your settings.[/b] If the file cannot be read, HiveMind keeps the settings it was using, logs the error and leaves the file alone. Before, the next F10 click could save the defaults over it, emptying Admins and the Discord webhook.
+[*]F10 buttons now write only Frozen and PinnedDifficulty to config.json. Edits you saved but have not reloaded yet are kept.
+[*][b]brain.json is saved safely[/b]: written to a temporary file, checked, then copied into place. If brain.json is ever unreadable at start, the brain comes back from the newest backup instead of starting empty.
+[*]Player names and messages are shortened between letters, never inside one, so names in Cyrillic or with emoji can no longer spoil brain.json or Discord posts.
+[*]Discord: admin button presses are posted together as one message, and stray control characters no longer make a post fail.
+[/list]

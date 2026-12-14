@@ -140,7 +140,7 @@ The buttons are grouped:
 
 A short note under the buttons confirms each press.
 
-Every button press is checked against `Admins` on the server and written to `hivemind.log` with the admin's name. Freeze and pin are saved in `config.json` as `Frozen` and `PinnedDifficulty`, so they survive restarts.
+Every button press is checked against `Admins` on the server and written to `hivemind.log` with the admin's name. Freeze and pin are saved in `config.json` as `Frozen` and `PinnedDifficulty`, so they survive restarts. A button press writes only those two values; everything else in the file stays exactly as you saved it. Admin presses are posted to Discord together, a few seconds after the first one.
 
 ### If F9 or F10 do nothing
 
@@ -257,8 +257,8 @@ All of these are in the server profile, folder `AFHiveMind`:
 
 | File | What it is |
 |---|---|
-| `config.json` | All settings. Re-read every 10 minutes, so you can edit it while the server runs. Settings added by an update appear in it automatically, and your own values are kept. |
-| `brain.json` | Everything it has learned. Readable, and editable by hand while the server is stopped. |
+| `config.json` | All settings. Re-read every 10 minutes, so you can edit it while the server runs. Settings added by an update appear in it automatically, and your own values are kept. If the file has an error (a missing comma or bracket), HiveMind keeps the settings it was using, logs the error, and does not change the file until it reads again. |
+| `brain.json` | Everything it has learned. Readable, and editable by hand while the server is stopped. Saved safely: written to `brain.json.tmp` first and only copied over `brain.json` once it reads back whole. If `brain.json` cannot be read at start, it is kept as `brain_<time>.json.broken` and the brain comes back from `brain.json.tmp` or the newest daily backup. |
 | `report.txt` | The same as the F9 report, plus a list of players. Rewritten every couple of minutes. |
 | `hivemind.log` | A journal of every change of mind, every fight it saw, every admin button press, and, with `DebugLevel` 2, every bot it tuned. |
 | `backups\brain_<date>.json` | One copy of the brain per day; the last 7 are kept. |
@@ -423,6 +423,7 @@ Placeholders: `{level}` the new level, `{was}` the level before (for an area, th
 | Players are kicked: "AFHiveMind.pbo is not signed" | Copy `Keys\AFHiveMind.bikey` to the server's `keys` folder. |
 | F10 does nothing | Bind it: Options > Controls > AF HiveMind > "AF HiveMind admin controls". Check that the first line of F9 shows the same version as the Workshop. If not, the server or your game is running an older copy. |
 | F9 says "you are not listed under Admins" | Add your Steam64 id to `Admins` in `config.json`, then wait 10 minutes or restart. |
+| `hivemind.log` says "config.json could not be read" | The file has a typo. HiveMind keeps running on the settings it had. Fix the file (a JSON checker helps) and press Reload config.json in F10. |
 | No F9 or F10 at all | The mod is loaded with `-serverMod`. Load it with `-mod` instead. |
 | The difficulty never changes | Check the report: "Not enough fights across all players yet" means fewer than 20 fights count. Learning may also be frozen or the difficulty pinned (shown at the top). |
 | Bots don't seem tuned | Set `DebugLevel` to 2 and check `hivemind.log` for "tuned:" lines. Make sure `Enabled` is true. |
