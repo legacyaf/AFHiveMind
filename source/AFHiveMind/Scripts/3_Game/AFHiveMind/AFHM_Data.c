@@ -7,12 +7,14 @@
 class AFHM_Const
 {
 	// Keep equal to version in config.cpp (tools\release.ps1 checks). Shown at the top of the report.
-	static const string VERSION = "0.5.2";
+	static const string VERSION = "0.5.3";
 	static const string DIR = "$profile:AFHiveMind";
 	// F10 clicks are announced this long after the last click, for where they ended.
 	static const int ADMIN_ANNOUNCE_DELAY_MS = 20000;
 	static const string CONFIG_PATH = "$profile:AFHiveMind/config.json";
 	static const string BRAIN_PATH = "$profile:AFHiveMind/brain.json";
+	// A save is written here first and copied over brain.json once it has been read back whole.
+	static const string BRAIN_TMP_PATH = "$profile:AFHiveMind/brain.json.tmp";
 	static const string REPORT_PATH = "$profile:AFHiveMind/report.txt";
 	static const string BACKUP_DIR = "$profile:AFHiveMind/backups";
 	static const int BACKUPS_KEPT = 7;
@@ -302,16 +304,76 @@ class AFHM_Util
 	// characters, and no longer than maxLen.
 	static string Clean(string text, int maxLen)
 	{
-		string t = text;
+		string t = AFHM_Util.NoControlChars(text);
 		t.Replace("|", "/");
 		t.Replace("\\", "/");
 		t.Replace("\"", "'");
-		t.Replace("\r", " ");
-		t.Replace("\n", " ");
-		t.Replace("\t", " ");
-		if (t.Length() > maxLen)
-			t = t.Substring(0, maxLen);
-		return t;
+		return AFHM_Util.Cut(t, maxLen);
+	}
+
+	// One byte of a string, 0-255. Enforce strings are UTF-8 bytes: a letter outside ASCII
+	// (Cyrillic, accents, emoji) takes 2-4 of them.
+	static int ByteAt(string text, int i)
+	{
+		int code = text.Get(i).ToAscii();
+		if (code < 0)
+			code += 256;
+		return code;
+	}
+
+	// The text cut to at most maxBytes bytes, never in the middle of a letter: cutting a
+	// multi-byte letter in half leaves invalid UTF-8, which can spoil brain.json and makes
+	// Discord refuse the post.
+	static string Cut(string text, int maxBytes)
+	{
+		if (maxBytes <= 0)
+			return "";
+		if (text.Length() <= maxBytes)
+			return text;
+		int cut = maxBytes;
+		// Bytes 128-191 continue a letter that started earlier: step back to where it starts.
+		while (cut > 0)
+		{
+			int b = AFHM_Util.ByteAt(text, cut);
+			if (b < 128 || b > 191)
+				break;
+			cut--;
+		}
+		return text.Substring(0, cut);
+	}
+
+	// Cut to at most maxBytes, ending in "..." when anything was cut.
+	static string Shorten(string text, int maxBytes)
+	{
+		if (text.Length() <= maxBytes)
+			return text;
+		return AFHM_Util.Cut(text, maxBytes - 3) + "...";
+	}
+
+	// Every control character (tab, line breaks and the rest below space) turned into a space.
+	static string NoControlChars(string text)
+	{
+		bool any = false;
+		int i;
+		for (i = 0; i < text.Length(); i++)
+		{
+			if (AFHM_Util.ByteAt(text, i) < 32)
+			{
+				any = true;
+				break;
+			}
+		}
+		if (!any)
+			return text;
+		string clean = "";
+		for (i = 0; i < text.Length(); i++)
+		{
+			if (AFHM_Util.ByteAt(text, i) < 32)
+				clean += " ";
+			else
+				clean += text.Get(i);
+		}
+		return clean;
 	}
 
 	static string Now()

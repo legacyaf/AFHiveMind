@@ -24,9 +24,15 @@ class AFHM_Discord
 {
 	protected static ref AFHM_DiscordCallback s_Callback;
 	protected static bool s_WarnedUrl;
+	// F10 clicks waiting to be posted together.
+	protected static ref array<string> s_AdminLines;
+	protected static AFHiveMind s_AdminHm;
+	protected static const int ADMIN_BATCH_MS = 5000;
+	protected static const int ADMIN_LINES_MAX = 15;
 	// Counted for the test mission.
 	static int s_Posted;
 	static int s_Delivered;
+	static int s_AdminPosts;
 
 	// A threat level announcement: the title in bold, then the text.
 	static void Announcement(AFHiveMind hm, string title, string text, bool area)
@@ -40,12 +46,42 @@ class AFHM_Discord
 		AFHM_Discord.Post(hm, "**" + title + "**\n" + text);
 	}
 
-	// An F10 button press: who and what.
+	// An F10 button press: who and what. Clicks within a few seconds of the first one are posted
+	// together as one message, so a burst of clicks stays well under Discord's webhook rate limit.
 	static void AdminAction(AFHiveMind hm, string who, string done)
 	{
 		if (!hm || !hm.m_Config || !hm.m_Config.DiscordAdminActions)
 			return;
-		AFHM_Discord.Post(hm, "**Admin** " + who + ": " + done);
+		if (!s_AdminLines)
+			s_AdminLines = new array<string>;
+		s_AdminLines.Insert("**Admin** " + who + ": " + done);
+		s_AdminHm = hm;
+		// A full batch goes at once; otherwise the first click of a batch starts the wait.
+		if (s_AdminLines.Count() >= ADMIN_LINES_MAX)
+		{
+			GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).Remove(hm.FlushDiscordAdmin);
+			AFHM_Discord.FlushAdminActions();
+		}
+		else if (s_AdminLines.Count() == 1)
+		{
+			GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).CallLater(hm.FlushDiscordAdmin, ADMIN_BATCH_MS, false);
+		}
+	}
+
+	static void FlushAdminActions()
+	{
+		if (!s_AdminLines || s_AdminLines.Count() == 0 || !s_AdminHm)
+			return;
+		string text = "";
+		foreach (string line: s_AdminLines)
+		{
+			if (text != "")
+				text += "\n";
+			text += line;
+		}
+		s_AdminLines.Clear();
+		s_AdminPosts++;
+		AFHM_Discord.Post(s_AdminHm, text);
 	}
 
 	static void Post(AFHiveMind hm, string content)
@@ -79,15 +115,15 @@ class AFHM_Discord
 			s_Callback = new AFHM_DiscordCallback();
 
 		string message = content;
-		if (message.Length() > 1900)
-			message = message.Substring(0, 1897) + "...";
+		message = AFHM_Util.Shorten(message, 1900);
 		// allowed_mentions empty: a player name like "@everyone" can never ping the channel.
 		string body = "{\"username\":\"" + AFHM_Discord.Escape(hm.m_Config.DiscordName) + "\",\"content\":\"" + AFHM_Discord.Escape(message) + "\",\"allowed_mentions\":{\"parse\":[]}}";
 		ctx.POST(s_Callback, "", body);
 		s_Posted++;
 	}
 
-	// Text made safe inside a JSON string.
+	// Text made safe inside a JSON string. Line breaks become \n; every other control
+	// character becomes a space (left raw, it makes the JSON invalid and Discord refuses it).
 	static string Escape(string text)
 	{
 		string t = text;
@@ -95,7 +131,6 @@ class AFHM_Discord
 		t.Replace("\"", "\\\"");
 		t.Replace("\r", "");
 		t.Replace("\n", "\\n");
-		t.Replace("\t", " ");
-		return t;
+		return AFHM_Util.NoControlChars(t);
 	}
 };

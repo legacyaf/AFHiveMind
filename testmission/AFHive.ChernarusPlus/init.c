@@ -297,7 +297,7 @@ class CustomMission: MissionGameplay
 					hmCap.m_Config.PlayerFightsPerStepMax = 0;
 					hmCap.m_Config.Frozen = false;
 					hmCap.m_Config.PinnedDifficulty = -1;
-					hmCap.SaveConfig();
+					hmCap.WriteWholeConfig();
 					AFHiveMind.Get().Evolve();
 					PrintReport("after the player wiped out Alpha");
 					// 0.50 -> 0.55 is level 5 -> 6: the whole map must have been announced, and the
@@ -453,6 +453,51 @@ class CustomMission: MissionGameplay
 					Print("[AFHive] reload config: NotifySeconds " + hmPin.m_Config.NotifySeconds.ToString());
 					if (hmPin.m_Config.NotifySeconds == 99)
 						Print("[AFHive] FAILED: Reload config.json did not re-read the file");
+					// A typo in config.json: Reload keeps the settings in use and leaves the file
+					// alone, so the admin list and the webhook are never wiped (0.5.3).
+					string goodCfg = AFHM_Const.CONFIG_PATH + ".testcopy";
+					DeleteFile(goodCfg);
+					CopyFile(AFHM_Const.CONFIG_PATH, goodCfg);
+					FileHandle badFh = OpenFile(AFHM_Const.CONFIG_PATH, FileMode.WRITE);
+					if (badFh)
+					{
+						FPrint(badFh, "{ \"Enabled\": true, \"Admins\": [ }");
+						CloseFile(badFh);
+					}
+					hmPin.m_Config.Admins.Insert("76561190000000042");
+					hmPin.AdminCommand(null, "reload");
+					hmPin.AdminCommand(null, "freeze");
+					FileHandle checkFh = OpenFile(AFHM_Const.CONFIG_PATH, FileMode.READ);
+					string firstLine;
+					if (checkFh)
+					{
+						FGets(checkFh, firstLine);
+						CloseFile(checkFh);
+					}
+					bool keptAdmin = hmPin.m_Config.Admins.Find("76561190000000042") > -1;
+					Print("[AFHive] broken config: admin kept " + keptAdmin.ToString() + ", file still the broken one: " + (firstLine.IndexOf("Admins\": [ }") > -1).ToString());
+					if (!keptAdmin)
+						Print("[AFHive] FAILED: a broken config.json wiped the settings in use");
+					if (firstLine.IndexOf("Admins\": [ }") < 0)
+						Print("[AFHive] FAILED: a broken config.json was overwritten");
+					DeleteFile(AFHM_Const.CONFIG_PATH);
+					CopyFile(goodCfg, AFHM_Const.CONFIG_PATH);
+					DeleteFile(goodCfg);
+					hmPin.AdminCommand(null, "reload");
+					hmPin.AdminCommand(null, "resume");
+					// Names are cut between letters, never inside one (Cyrillic is 2 bytes a letter).
+					string cyr = "АБВГДЕЖЗИЙКЛМНОПРСТ";
+					string cut = AFHM_Util.Clean(cyr, 31);
+					Print("[AFHive] utf-8 cut: " + cyr.Length().ToString() + " bytes to " + cut.Length().ToString() + " (" + cut + ")");
+					if (cut.Length() != 30)
+						Print("[AFHive] FAILED: a Cyrillic name was cut inside a letter");
+					// The admin clicks above are dropped before the test webhook is set, so they are
+					// never posted (and never reach a real channel with -Webhook).
+					GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).Remove(hmPin.FlushDiscordAdmin);
+					string keptUrl = hmPin.m_Config.DiscordWebhookUrl;
+					hmPin.m_Config.DiscordWebhookUrl = "";
+					AFHM_Discord.FlushAdminActions();
+					hmPin.m_Config.DiscordWebhookUrl = keptUrl;
 					// The wording comes from config.json: a test text must be the one sent.
 					hmPin.m_Config.NotifyMapEasier = "TEST easier: {was} to {level}. {changes}";
 					// Discord: the runner listens on this local address and reports what arrives.
@@ -477,6 +522,7 @@ class CustomMission: MissionGameplay
 					}
 					AFHM_Discord.s_Posted = 0;
 					AFHM_Discord.s_Delivered = 0;
+					AFHM_Discord.s_AdminPosts = 0;
 					// Reset one area from the hot-zone list: it must be forgotten.
 					m_ZoneReset = "";
 					array<string> zoneKeys = hmPin.m_Brain.Zones.GetKeyArray();
@@ -533,8 +579,12 @@ class CustomMission: MissionGameplay
 							Print("[AFHive] FAILED: the area announcement did not reach the one player near it");
 					}
 					Print("[AFHive] discord: posted " + AFHM_Discord.s_Posted.ToString() + ", delivered " + AFHM_Discord.s_Delivered.ToString());
-					if (AFHM_Discord.s_Posted < 3 || AFHM_Discord.s_Delivered < 1)
+					// The four admin clicks above go out as one Discord message (0.5.3).
+					Print("[AFHive] discord: admin messages " + AFHM_Discord.s_AdminPosts.ToString());
+					if (AFHM_Discord.s_Delivered < 1)
 						Print("[AFHive] FAILED: the Discord webhook posts did not go out");
+					if (AFHM_Discord.s_AdminPosts != 1)
+						Print("[AFHive] FAILED: the admin clicks were not posted to Discord as one message");
 					AFHM_Config plain = new AFHM_Config();
 					hmTold.m_Config.NotifyMapEasier = plain.NotifyMapEasier;
 					hmTold.m_Config.DiscordWebhookUrl = "";
@@ -575,6 +625,24 @@ class CustomMission: MissionGameplay
 					PrintReport("at the end");
 					AFHiveMind.Get().Save();
 					string backup = AFHM_Const.BACKUP_DIR + "/brain_" + AFHM_Util.Now().Substring(0, 10) + ".json";
+					// A brain.json cut off by a crash: it comes back from the newest backup (0.5.3).
+					// Today's backup is made fresh first, so the restore must bring back this very brain.
+					string todays = AFHM_Const.BACKUP_DIR + "/brain_" + AFHM_Util.Now().Substring(0, 10) + ".json";
+					DeleteFile(todays);
+					AFHiveMind.Get().Save();
+					int genBefore = AFHiveMind.Get().m_Brain.Generation;
+					FileHandle cutFh = OpenFile(AFHM_Const.BRAIN_PATH, FileMode.WRITE);
+					if (cutFh)
+					{
+						FPrint(cutFh, "{ \"Version\": 1, \"Generation\": ");
+						CloseFile(cutFh);
+					}
+					AFHiveMind.Get().LoadBrain();
+					int genAfter = AFHiveMind.Get().m_Brain.Generation;
+					Print("[AFHive] broken brain.json: generation " + genBefore.ToString() + " before, " + genAfter.ToString() + " after the restore");
+					if (genAfter != genBefore)
+						Print("[AFHive] FAILED: a broken brain.json was not restored from the backup");
+					AFHiveMind.Get().Save();
 					Print("[AFHive] memory last faded at " + AFHiveMind.Get().m_Brain.LastFadeTimestamp.ToString() + " (now " + ExpansionStatic.GetTimestamp(true).ToString() + "), today's backup exists: " + FileExist(backup).ToString());
 					Next();
 				}
