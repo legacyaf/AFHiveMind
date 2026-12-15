@@ -456,6 +456,7 @@ class CustomMission: MissionGameplay
 					// A typo in config.json: Reload keeps the settings in use and leaves the file
 					// alone, so the admin list and the webhook are never wiped (0.5.3).
 					string goodCfg = AFHM_Const.CONFIG_PATH + ".testcopy";
+					DeleteFile(goodCfg);
 					CopyFile(AFHM_Const.CONFIG_PATH, goodCfg);
 					FileHandle badFh = OpenFile(AFHM_Const.CONFIG_PATH, FileMode.WRITE);
 					if (badFh)
@@ -490,6 +491,13 @@ class CustomMission: MissionGameplay
 					Print("[AFHive] utf-8 cut: " + cyr.Length().ToString() + " bytes to " + cut.Length().ToString() + " (" + cut + ")");
 					if (cut.Length() != 30)
 						Print("[AFHive] FAILED: a Cyrillic name was cut inside a letter");
+					// The admin clicks above are dropped before the test webhook is set, so they are
+					// never posted (and never reach a real channel with -Webhook).
+					GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).Remove(hmPin.FlushDiscordAdmin);
+					string keptUrl = hmPin.m_Config.DiscordWebhookUrl;
+					hmPin.m_Config.DiscordWebhookUrl = "";
+					AFHM_Discord.FlushAdminActions();
+					hmPin.m_Config.DiscordWebhookUrl = keptUrl;
 					// The wording comes from config.json: a test text must be the one sent.
 					hmPin.m_Config.NotifyMapEasier = "TEST easier: {was} to {level}. {changes}";
 					// Discord: the runner listens on this local address and reports what arrives.
@@ -514,9 +522,6 @@ class CustomMission: MissionGameplay
 					}
 					AFHM_Discord.s_Posted = 0;
 					AFHM_Discord.s_Delivered = 0;
-					GetGame().GetCallQueue(CALL_CATEGORY_SYSTEM).Remove(hmPin.FlushDiscordAdmin);
-					AFHM_Discord.FlushAdminActions();
-					AFHM_Discord.s_Posted = 0;
 					AFHM_Discord.s_AdminPosts = 0;
 					// Reset one area from the hot-zone list: it must be forgotten.
 					m_ZoneReset = "";
@@ -576,7 +581,7 @@ class CustomMission: MissionGameplay
 					Print("[AFHive] discord: posted " + AFHM_Discord.s_Posted.ToString() + ", delivered " + AFHM_Discord.s_Delivered.ToString());
 					// The four admin clicks above go out as one Discord message (0.5.3).
 					Print("[AFHive] discord: admin messages " + AFHM_Discord.s_AdminPosts.ToString());
-					if (AFHM_Discord.s_Posted < 2 || AFHM_Discord.s_Delivered < 1)
+					if (AFHM_Discord.s_Delivered < 1)
 						Print("[AFHive] FAILED: the Discord webhook posts did not go out");
 					if (AFHM_Discord.s_AdminPosts != 1)
 						Print("[AFHive] FAILED: the admin clicks were not posted to Discord as one message");

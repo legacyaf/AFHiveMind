@@ -185,8 +185,10 @@ class AFHiveMind
 				stamp.Replace(":", "-");
 				stamp.Replace(" ", "_");
 				string broken = AFHM_Const.DIR + "/brain_" + stamp + ".json.broken";
-				CopyFile(AFHM_Const.BRAIN_PATH, broken);
-				AFHM_Util.Log("brain.json could not be read; kept as " + broken);
+				if (CopyFile(AFHM_Const.BRAIN_PATH, broken))
+					AFHM_Util.Log("brain.json could not be read; kept as " + broken);
+				else
+					AFHM_Util.Log("brain.json could not be read, and a copy could not be kept; copy it somewhere safe before the next save if you want to inspect it");
 			}
 		}
 		if (!brain && FileExist(AFHM_Const.BRAIN_TMP_PATH))
@@ -195,7 +197,9 @@ class AFHiveMind
 			if (brain)
 				from = "brain.json.tmp (a save that did not finish)";
 		}
-		if (!brain)
+		// Only when brain.json was there but unreadable: deleting brain.json on purpose still
+		// starts the brain over, as the server guide says.
+		if (!brain && hadFile)
 		{
 			string newest = NewestBackup();
 			if (newest != "")
@@ -205,7 +209,7 @@ class AFHiveMind
 					from = "the backup " + newest;
 			}
 		}
-		bool restored = brain && from != "brain.json";
+		bool restored = brain != null && from != "brain.json";
 		if (!brain)
 		{
 			brain = new AFHM_Brain();
@@ -1347,7 +1351,9 @@ class AFHiveMind
 
 		AFHM_Util.Log("admin " + name + ": " + done);
 		AFHM_Discord.AdminAction(this, name, done);
-		SaveConfig();
+		// Reload only reads the file; every other button stores Frozen and PinnedDifficulty.
+		if (cmd != "reload")
+			SaveConfig();
 		RefreshInsights();
 		Save();
 		AnnounceSoon();
